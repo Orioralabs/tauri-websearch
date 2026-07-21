@@ -71,6 +71,23 @@ fn unwrap_url(raw: &str) -> String {
     raw.to_string()
 }
 
+// Bounds on returned fields. Because the results are handed to an LLM, an attacker-controlled
+// page could otherwise pack an unbounded payload (title/snippet) to amplify an indirect
+// prompt-injection attempt. Truncating caps that blast radius; normal results fit easily.
+const MAX_TITLE: usize = 200;
+const MAX_SNIPPET: usize = 500;
+const MAX_URL: usize = 2048;
+
+/// Truncate on a char boundary (never mid-UTF-8) and mark that we cut it.
+fn cap(mut s: String, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s;
+    }
+    s = s.chars().take(max).collect();
+    s.push('…');
+    s
+}
+
 /// Parse DuckDuckGo's HTML result page into the top `limit` results.
 fn parse_ddg(html: &str, limit: usize) -> Vec<SearchResult> {
     let mut results = Vec::new();
@@ -87,14 +104,23 @@ fn parse_ddg(html: &str, limit: usize) -> Vec<SearchResult> {
             .map(|g| &block[g + 1..])
             .and_then(|s| s.find("</a>").map(|e| clean(&s[..e])))
             .unwrap_or_default();
-        if url.is_empty() || title.is_empty() || !url.starts_with("http") { continue; }
+        // Only accept plain http(s) links — reject javascript:, data:, etc. that could ride
+        // through into the model or a click handler.
+        let scheme_ok = url.starts_with("http://") || url.starts_with("https://");
+        if url.is_empty() || title.is_empty() || !scheme_ok || url.len() > MAX_URL {
+            continue;
+        }
         let snippet = block
             .find("class=\"result__snippet\"")
             .map(|p| &block[p..])
             .and_then(|s| s.find('>').map(|g| &s[g + 1..]))
             .and_then(|s| s.find("</a>").map(|e| clean(&s[..e])))
             .unwrap_or_default();
-        results.push(SearchResult { title, url, snippet });
+        results.push(SearchResult {
+            title: cap(title, MAX_TITLE),
+            url,
+            snippet: cap(snippet, MAX_SNIPPET),
+        });
     }
     results
 }

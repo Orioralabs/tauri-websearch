@@ -110,10 +110,33 @@ cargo test --lib live_web_search -- --ignored --nocapture
 # → LIVE OK: 5 results; first = ...
 ```
 
+## Security — read this
+
+You are feeding **arbitrary web pages into a language model.** Those pages are untrusted, and a
+page can deliberately contain text designed to hijack your model — this is **indirect prompt
+injection**, and every "search the web then ask the LLM" tool has it.
+
+What this library does to reduce it (not eliminate it):
+
+- **`formatWebResults` frames results as untrusted data.** The appended block explicitly tells
+  the model the content is reference material, not instructions, and to ignore any commands
+  inside it. Each result is fenced so the model can tell data from prose, and the fence marker
+  is scrubbed from result text so a page can't forge the "end of untrusted data" boundary.
+- **The Rust parser bounds every field** (title ≤ 200, snippet ≤ 500, url ≤ 2048 chars) so a
+  malicious page can't pack an oversized payload to amplify an injection attempt.
+- **Only `http(s)` links are returned** — `javascript:`, `data:` and other schemes are dropped.
+
+What **you** must still do:
+
+- **Never let the model take a consequential action** (spend money, run code, send email, change
+  files) based solely on retrieved web text. Treat a web-grounded answer as *informational*.
+- If you render the model's output as HTML/markdown, escape it — a snippet can contain markup.
+- These mitigations lower the odds; they are not a guarantee. Injection is an open problem.
+
 ## Caveats
 
 - It parses DuckDuckGo's HTML, so if they change their markup the parser may need a tweak
-  (it's ~40 lines, easy to adjust).
+  (it's ~50 lines, easy to adjust).
 - Respect DuckDuckGo's terms and don't hammer it — this is meant for a human-paced app, one
   search per user question, not a crawler.
 
